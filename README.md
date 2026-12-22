@@ -53,3 +53,34 @@ VIGNO intends to publish content only when the necessary distribution rights or 
 ---
 
 **VIGNO — Stories Beyond Frames.**
+
+
+## Documentation
+
+VIGNO's technical documentation is maintained in the `docs/` directory.
+
+### Backend Documentation
+
+The backend specification is the primary reference for backend architecture,
+domain models, database design, APIs, security, and administrative operations.
+
+Start here:
+
+- [Backend Specification Index](docs/backend/SPECIFICATION_INDEX.md)
+
+All backend documentation:
+
+- [Product Requirements](docs/backend/PRODUCT_REQUIREMENTS.md)
+- [Architecture](docs/backend/ARCHITECTURE.md)
+- [Domain Model](docs/backend/DOMAIN_MODEL.md)
+- [Database Schema](docs/backend/DATABASE_SCHEMA.md)
+- [API Contracts](docs/backend/API_CONTRACTS.md)
+- [Authentication & Authorization](docs/backend/AUTHENTICATION_AUTHORIZATION.md)
+- [Content Catalog & Publishing](docs/backend/CONTENT_CATALOG_PUBLISHING.md)
+- [Reader & Media Pipeline](docs/backend/READER_MEDIA_PIPELINE.md)
+- [Search, Discovery & Library](docs/backend/SEARCH_DISCOVERY_LIBRARY.md)
+- [Admin Control Center](docs/backend/ADMIN_CONTROL_CENTER.md)
+- [Security & Privacy](docs/backend/SECURITY_PRIVACY.md)
+- [Operations, Deployment & Testing](docs/backend/OPERATIONS_DEPLOYMENT_TESTING.md)
+- [Design Handoff](docs/backend/DESIGN_HANDOFF.md)
+- [Architecture Decisions](docs/backend/DECISIONS.md)
