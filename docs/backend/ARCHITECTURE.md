@@ -1,0 +1,184 @@
+# VIGNO — System Architecture
+
+**Status:** Approved implementation baseline for V1  
+**Architecture style:** Modular monolith, TypeScript-first, Cloudflare Workers platform  
+**Primary objective:** Ship a reliable, fast comic-reading product and a genuinely usable admin publishing workflow without premature distributed-system complexity.
+
+## 1. Architecture decision
+
+VIGNO V1 uses one TypeScript codebase organized as a modular monolith, deployed as a small set of Cloudflare Workers and Cloudflare Containers. Domain modules remain separated in code; they are not split into independently operated microservices.
+
+### Selected stack
+
+| Layer | V1 choice | Responsibility |
+|---|---|---|
+| Web frontend | Astro + React + TypeScript | SSR/SEO for public catalog; React islands for reader, account, and admin interactions |
+| Web runtime | Cloudflare Workers + `@astrojs/cloudflare` | Global request handling, SSR, static assets |
+| API | Hono + TypeScript on Cloudflare Workers | Versioned REST API and domain use cases |
+| Database | Managed PostgreSQL (Neon preferred) | Relational source of truth |
+| DB connectivity | Cloudflare Hyperdrive | Connection pooling and faster Worker-to-Postgres access |
+| ORM / migrations | Drizzle ORM + SQL migrations | Typed queries and explicit schema evolution |
+| Object storage | Cloudflare R2 | Original uploads, generated pages, covers, thumbnails |
+| Async jobs | Cloudflare Queues | Durable processing and email job dispatch |
+| Heavy media processing | Cloudflare Containers (Workers Paid) | Isolated PDF rasterization and image processing |
+| Image delivery | R2 + Cloudflare CDN/Image transformations | Optimized reader images and thumbnails |
+| Authentication | Better Auth, PostgreSQL-backed | Registration, password login, verification, reset, sessions |
+| Email | Cloudflare Email Service when enabled for the account; provider adapter fallback | Verification, reset, and security emails |
+| Validation | Zod | Request and environment validation |
+| Tests | Vitest + API integration tests + Playwright | Unit, integration, and end-to-end coverage |
+| Monorepo | pnpm workspaces | Shared contracts, domain types, web and API packages |
+
+Astro is selected instead of a client-only SPA because public series pages need server-rendered metadata and crawlable content. React is used for interactive surfaces, including the reader and admin workspace. Do not introduce Next.js, vinext, or a second frontend framework into this baseline.
+
+## 2. Cloudflare deployment topology
+
+```mermaid
+flowchart TD
+    U[Reader / Admin browser] --> CF[Cloudflare DNS, CDN, WAF]
+    CF --> WEB[Astro SSR Worker]
+    WEB --> API[Hono API Worker]
+    API --> AUTH[Better Auth]
+    API --> HD[Hyperdrive]
+    HD --> PG[(Managed PostgreSQL)]
+    API --> R2[(Private / public R2 buckets)]
+    API --> Q[Cloudflare Queues]
+    Q --> MW[Media orchestration Worker]
+    MW --> C[Cloudflare Container: PDF / image processor]
+    C --> R2
+    MW --> PG
+    API --> EQ[Email queue]
+    EQ --> ES[Cloudflare Email Service / provider adapter]
+```
+
+Use separate Worker deployments for web, API, and media orchestration if this makes ownership and scaling clearer. They share typed contracts and domain packages. The media processor runs in a Cloudflare Container and is invoked through the queue/orchestrator; it must not run inside a latency-sensitive API request.
+
+## 3. Database decision
+
+Use PostgreSQL, not MongoDB or D1, as the primary V1 database.
+
+Reasons:
+- VIGNO has relational catalog, editions, ordered pages, users, roles, permissions, progress, publishing, and audit records.
+- Transactions and foreign keys are important for publishing and authorization integrity.
+- PostgreSQL full-text search is sufficient for initial catalog search.
+- Hyperdrive supports managed PostgreSQL providers including Neon and Supabase.
+
+**Preferred starting provider:** Neon PostgreSQL in an EU region close to the initial audience, with a plan that supports production backups and appropriate compute. Connect from Workers through Hyperdrive. Supabase PostgreSQL is an acceptable alternative if its additional platform features are intentionally needed. Hyperdrive accelerates connectivity; it does not replace database sizing, indexing, backups, or capacity planning.
+
+Do not store comic binaries in PostgreSQL. Do not use D1 as the primary catalog database for this relational workload. D1 may be used later for isolated edge metadata or a deliberately designed cache, not as a second source of truth.
+
+## 4. Cloudflare storage and media
+
+Use separate R2 buckets or clearly separated prefixes and access policies for:
+- `vigno-source-private`: original image/PDF uploads and unpublished sources.
+- `vigno-derived-public`: approved reader pages, thumbnails, and public covers.
+- `vigno-private-evidence`: private rights evidence and administrative attachments, if retained.
+
+Use opaque object keys generated by the server. Never use user filenames as storage paths. Use versioned immutable derivative URLs. Public delivery must expose only approved derivatives; originals and unpublished assets remain private.
+
+For upload, the API creates a short-lived upload session and scoped upload authorization. The browser uploads directly to R2. The API verifies completion, object existence, byte size, checksum, and file signature before creating processing jobs.
+
+## 5. PDF and image processing
+
+Use Cloudflare Queues for durable job dispatch and Cloudflare Containers for CPU/memory-intensive parsing and rasterization. The container image should be reproducible and pinned. Run parsers with resource limits, restricted filesystem access, no unnecessary outbound network, and non-root permissions.
+
+Processing stages:
+1. Validate source metadata and signature.
+2. Quarantine source in private R2.
+3. Enqueue an idempotent processing job.
+4. Container decodes image or rasterizes PDF pages.
+5. Generate normalized reader derivatives and thumbnails.
+6. Write derivatives to R2 using deterministic, versioned keys.
+7. Verify every output and checksum.
+8. Update media/job state in PostgreSQL.
+9. Expose pages to the admin preview.
+10. Require explicit editorial review and publish permission.
+
+A processing success must never automatically publish content. Partial failure must preserve successful outputs and identify failed pages for retry or replacement.
+
+## 6. Email
+
+Use a provider abstraction so application code does not depend on one vendor. V1 email types:
+- Verify account email.
+- Password reset.
+- Security/session notifications when enabled.
+
+Cloudflare Email Service currently documents outbound transactional email as a beta feature on Workers Paid. Use it only after confirming account availability, sender-domain verification, deliverability, bounce handling, and operational limits. Otherwise use a transactional provider behind the same adapter. Do not use a personal Gmail mailbox or Gmail SMTP as the production sender. Gmail addresses can receive the messages normally.
+
+Email delivery is asynchronous. Store safe delivery state and provider message IDs, but never store verification/reset secrets in logs.
+
+## 7. Authentication and authorization
+
+Use one account identity model for readers and staff. Better Auth handles credential/session lifecycle; VIGNO owns the role/permission model and server-side authorization checks. Verify the exact Better Auth Cloudflare Worker + PostgreSQL adapter combination in a small integration spike before implementing the rest of the application. Do not write custom password hashing, reset-token, or session cryptography.
+
+- Email verification is required before protected account functions.
+- Public catalog browsing and public reading remain available to guests.
+- Admin routes require authentication, active account status, and granular server-side permission checks.
+- MFA is required for privileged admin accounts where the chosen auth configuration supports it.
+- Hiding a button in the UI is not authorization.
+
+## 8. Module boundaries
+
+- Identity and Access
+- User Profile and Account Lifecycle
+- Catalog and Localization
+- Taxonomy and Credits
+- Rights Metadata
+- Publishing and Revision History
+- Media Assets and Processing
+- Reader and Reading Progress
+- Search and Discovery
+- Personal Library
+- Admin Control Center
+- Audit and Moderation
+- Notifications and Email
+- Operations and Health
+
+Each module owns its application use cases, validation, and persistence queries. UI components must not contain business rules. API routes call application services; background jobs call the same application services where appropriate.
+
+## 9. API conventions
+
+- Base path: `/api/v1`.
+- JSON for normal requests and responses.
+- Explicit upload-session endpoints for binary transfer.
+- Stable error envelope and request ID.
+- Cursor pagination for potentially large lists.
+- Zod validation at API boundaries.
+- Idempotency for upload completion, retries, bulk actions, and publishing commands.
+- OpenAPI generated from the implemented route contracts.
+- No client-controlled role, owner, storage key, publication state, or permission claims.
+
+## 10. Caching and performance
+
+- Cache public, published catalog reads at the edge only when the cache key and invalidation behavior are correct.
+- Never publicly cache user-specific library, progress, session, or admin responses.
+- Use immutable media derivative URLs and long-lived CDN caching.
+- Use responsive image variants and lazy loading in the reader.
+- Preload only adjacent pages, not an entire chapter.
+- Add database indexes from observed query plans.
+- Add Redis only after measurement demonstrates a specific need; it is not part of V1.
+
+## 11. Scalability path
+
+V1 starts with one PostgreSQL database, one API Worker, one web Worker, queues, R2, and media containers. Scale by:
+1. Tune indexes, query shape, cache policy, and image variants.
+2. Increase PostgreSQL compute and connection capacity.
+3. Increase queue consumers and container capacity within account limits.
+4. Add read replicas only for demonstrated read pressure and with explicit consistency rules.
+5. Introduce a dedicated search engine only when PostgreSQL search no longer meets measured requirements.
+6. Split a module into a service only when independent scaling or ownership justifies the operational cost.
+
+Do not promise unlimited scale. Load-test realistic chapter sizes, concurrent readers, upload bursts, and database workloads.
+
+## 12. Environments and secrets
+
+Maintain local, staging, and production environments with separate database, R2 buckets, queues, email sender configuration, and secrets. Use `.env.example` with placeholders only. Use Cloudflare secrets and provider secret stores for production. Never commit credentials.
+
+## 13. Architecture constraints
+
+- No commerce or paid-access implementation in V1.
+- No comments, ratings, reviews, public creator portal, or advanced recommendation engine in V1.
+- No direct PDF viewer as the primary reader.
+- No fake operational integrations or fabricated dashboard metrics.
+- No microservices or Redis by default.
+- No duplicate user identity system for administrators.
+- No publishing based solely on media-processing completion.
