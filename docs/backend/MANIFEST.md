@@ -1,8 +1,8 @@
 # VIGNO Specification Package
 
-**Revision:** V1 implementation baseline — 2026-12-23
+**Revision:** V1 implementation baseline — 2026-12-24
 
-This package contains the product, architecture, database, API, security, operations, design, admin, and implementation documents for VIGNO.
+This package contains product, architecture, database, API, security, operations, design, admin, and implementation documents.
 
 ## Contents
 
@@ -26,5 +26,6 @@ This package contains the product, architecture, database, API, security, operat
 - `CLOUDFLARE_DEPLOYMENT.md`
 - `IMPLEMENTATION_ROADMAP.md`
 - `V1_ACCEPTANCE_TESTS.md`
+- `IMPLEMENTATION_GUARDRAILS.md`
 
-Read `SPECIFICATION_INDEX.md` first. The approved technology stack and product boundaries are in `DECISIONS.md` and `ARCHITECTURE.md`.
+Read `SPECIFICATION_INDEX.md` first. Confirmed product and technology decisions are in `DECISIONS.md` and `ARCHITECTURE.md`. Cross-document implementation clarifications are in `IMPLEMENTATION_GUARDRAILS.md`.
